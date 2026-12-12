@@ -28,12 +28,16 @@ public struct Project: Codable, Equatable, Identifiable, Sendable {
     public var intervalSeconds: Double
     public var remainder: RemainderPolicy
 
+    /// Viral AI Analyzer results (scores, platform fit, captions). nil until the user taps Analyze Viral Picks.
+    public var viral: ViralAnalysis?
+
     public init(id: UUID = UUID(), name: String, createdAt: Date = Date(), updatedAt: Date = Date(),
                 sourceFileName: String, thumbnailFileName: String? = nil, durationMs: Int,
                 width: Int = 0, height: Int = 0, frameRate: Double = 30, hasAudio: Bool = true, isHDR: Bool = false,
                 sourceBytes: Int64 = 0, audioBitrate: Int = 0,
                 segments: [Segment]? = nil, defaultCrop: Crop = .original, watermark: Watermark = .off,
-                partsCount: Int = 2, intervalSeconds: Double = 30, remainder: RemainderPolicy = .keep) {
+                partsCount: Int = 2, intervalSeconds: Double = 30, remainder: RemainderPolicy = .keep,
+                viral: ViralAnalysis? = nil) {
         self.id = id; self.name = name; self.createdAt = createdAt; self.updatedAt = updatedAt
         self.sourceFileName = sourceFileName; self.thumbnailFileName = thumbnailFileName
         self.durationMs = durationMs; self.width = width; self.height = height; self.frameRate = frameRate
@@ -42,11 +46,12 @@ public struct Project: Codable, Equatable, Identifiable, Sendable {
         self.segments = segments ?? [Segment(name: SplitEngine.defaultName(1), startMs: 0, endMs: durationMs)]
         self.defaultCrop = defaultCrop; self.watermark = watermark
         self.partsCount = partsCount; self.intervalSeconds = intervalSeconds; self.remainder = remainder
+        self.viral = viral
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, createdAt, updatedAt, sourceFileName, thumbnailFileName, durationMs, width, height
-        case frameRate, hasAudio, isHDR, sourceBytes, audioBitrate, segments, defaultCrop, watermark, partsCount, intervalSeconds, remainder
+        case frameRate, hasAudio, isHDR, sourceBytes, audioBitrate, segments, defaultCrop, watermark, partsCount, intervalSeconds, remainder, viral
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +76,8 @@ public struct Project: Codable, Equatable, Identifiable, Sendable {
         partsCount = try c.decodeIfPresent(Int.self, forKey: .partsCount) ?? 2
         intervalSeconds = try c.decodeIfPresent(Double.self, forKey: .intervalSeconds) ?? 30
         remainder = try c.decodeIfPresent(RemainderPolicy.self, forKey: .remainder) ?? .keep
+        // A damaged viral block never stops the project from opening.
+        viral = (try? c.decodeIfPresent(ViralAnalysis.self, forKey: .viral)) ?? nil
     }
 
     public var enabledSegments: [Segment] { segments.filter { $0.isEnabled } }
