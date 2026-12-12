@@ -174,7 +174,7 @@ enum ViralExtractor {
     }
 
     /// Transcribes up to the first 60 s of a split. Uses on-device recognition when the iPhone supports it.
-    static func transcript(url: URL, startMs: Int, endMs: Int, recognizer: SFSpeechRecognizer) async -> (text: String, times: [Int])? {
+    static func transcribe(url: URL, startMs: Int, endMs: Int, recognizer: SFSpeechRecognizer) async -> (text: String, times: [Int])? {
         guard let audio = await exportAudio(url: url, startMs: startMs, endMs: min(endMs, startMs + 60_000)) else { return nil }
         defer { try? FileManager.default.removeItem(at: audio) }
         let request = SFSpeechURLRecognitionRequest(url: audio)
@@ -204,15 +204,15 @@ enum ViralExtractor {
     static func signals(url: URL, startMs: Int, endMs: Int, aspect: Double, recognizer: SFSpeechRecognizer?) async -> ViralSignals {
         let rms = await audioWindows(url: url, startMs: startMs, endMs: endMs)
         let audio = AudioAnalysis.signals(rmsWindows: rms, windowMs: windowMs)
-        let frames = await frames(url: url, startMs: startMs, endMs: endMs)
-        let visual = VisualAnalysis.signals(frames: frames, durationMs: endMs - startMs)
-        var transcript: TranscriptSignals?
+        let sampled = await frames(url: url, startMs: startMs, endMs: endMs)
+        let visual = VisualAnalysis.signals(frames: sampled, durationMs: endMs - startMs)
+        var spoken: TranscriptSignals?
         // Skip speech when the split is basically silent: saves time and avoids junk words.
         if let rec = recognizer, let a = audio, a.deadAirRatio < 0.9, a.meanDb > -50,
-           let t = await transcript(url: url, startMs: startMs, endMs: endMs, recognizer: rec),
+           let t = await transcribe(url: url, startMs: startMs, endMs: endMs, recognizer: rec),
            !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            transcript = HookDetector.analyze(text: t.text, wordTimesMs: t.times, durationMs: min(endMs - startMs, 60_000))
+            spoken = HookDetector.analyze(text: t.text, wordTimesMs: t.times, durationMs: min(endMs - startMs, 60_000))
         }
-        return ViralSignals(durationMs: endMs - startMs, aspect: aspect, audio: audio, visual: visual, transcript: transcript)
+        return ViralSignals(durationMs: endMs - startMs, aspect: aspect, audio: audio, visual: visual, transcript: spoken)
     }
 }
