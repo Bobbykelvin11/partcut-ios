@@ -145,7 +145,8 @@ struct EditorView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(Array(model.project.segments.enumerated()), id: \.element.id) { pair in
-                        ClipChip(index: pair.offset, segment: pair.element, size: model.estimate(pair.element), selected: pair.element.id == model.selectedID)
+                        ClipChip(index: pair.offset, segment: pair.element, size: model.estimate(pair.element), selected: pair.element.id == model.selectedID,
+                                 viral: model.viralReport(pair.element))
                             .id(pair.element.id)
                             .onTapGesture { model.select(pair.element.id) }
                     }
@@ -161,12 +162,12 @@ struct EditorView: View {
 
     // MARK: tabs
     private var tabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             ForEach(EditorTab.allCases) { t in
                 Button { model.tab = t } label: {
                     VStack(spacing: 3) {
                         Image(systemName: t.icon).font(.system(size: 17, weight: .semibold))
-                        Text(t.title).font(.system(size: 11, weight: .bold))
+                        Text(t.title).font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundColor(model.tab == t ? Color.black : Color.white)
                     .frame(maxWidth: .infinity, minHeight: 48)
@@ -184,6 +185,7 @@ struct EditorView: View {
         case .interval: IntervalPanel(model: model)
         case .manual: ManualPanel(model: model)
         case .clips: ClipsPanel(model: model, onEdit: { sheet = .clip($0) })
+        case .viral: ViralPanel(model: model, onExportPicks: { sheet = .export })
         case .style: StylePanel(model: model)
         }
     }
@@ -194,6 +196,7 @@ struct ClipChip: View {
     let segment: Segment
     let size: SizeEstimate
     let selected: Bool
+    var viral: ViralReport? = nil
 
     var body: some View {
         let color = Theme.color(index)
@@ -204,6 +207,7 @@ struct ClipChip: View {
                 HStack(spacing: 4) {
                     Text(Timecode.short(ms: segment.durationMs)).font(.system(size: 13, weight: .bold)).foregroundColor(.white)
                     if segment.isMuted { Image(systemName: "speaker.slash.fill").font(.system(size: 10)).foregroundColor(Theme.orange) }
+                    if let r = viral { ViralBadge(report: r) }
                 }
                 Text(size.label).font(.system(size: 10, weight: .semibold)).foregroundColor(Theme.textDim)
             }

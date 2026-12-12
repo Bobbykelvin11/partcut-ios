@@ -30,13 +30,12 @@ struct RootView: View {
 }
 
 enum HomeSheet: String, Identifiable {
-    case files, settings
+    case gallery, files, settings
     var id: String { rawValue }
 }
 
 struct HomeView: View {
     @EnvironmentObject var app: AppModel
-    @State private var photoItem: PhotosPickerItem?
     @State private var sheet: HomeSheet?
 
     var body: some View {
@@ -80,6 +79,13 @@ struct HomeView: View {
         .scrollContentBackground(.hidden)
         .sheet(item: $sheet) { s in
             switch s {
+            case .gallery:
+                GalleryPicker(onPick: { results in
+                    sheet = nil
+                    guard !results.isEmpty else { return }
+                    Task { @MainActor in await app.importFromGallery(results) }
+                })
+                .ignoresSafeArea()
             case .files:
                 DocumentPicker(onPick: { url in
                     sheet = nil
@@ -89,11 +95,6 @@ struct HomeView: View {
             case .settings:
                 SettingsView()
             }
-        }
-        .onChange(of: photoItem) { item in
-            guard let item = item else { return }
-            photoItem = nil
-            Task { @MainActor in await app.importPhotoItem(item) }
         }
     }
 
@@ -105,47 +106,61 @@ struct HomeView: View {
                     .font(.system(size: 13, weight: .medium)).foregroundColor(Theme.textDim)
             }
             Spacer()
+            Menu {
+                Button { sheet = .gallery } label: { Label("Pick from Gallery", systemImage: "photo.on.rectangle.angled") }
+                Button { sheet = .files } label: { Label("Pick from Files", systemImage: "folder.fill") }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 20, weight: .bold))
+                    .foregroundColor(.black).frame(width: 44, height: 44)
+                    .background(Circle().fill(Theme.accent))
+            }
+            .buttonStyle(.borderless)
             Button { sheet = .settings } label: {
                 Image(systemName: "gearshape.fill").font(.system(size: 20, weight: .semibold))
                     .foregroundColor(.white).frame(width: 44, height: 44)
                     .background(Circle().fill(Theme.panel2))
             }
+            .buttonStyle(.borderless)
         }
     }
 
+    // Two separate, side-by-side buttons. Each has its own .borderless style: inside a List row, buttons with the
+    // default style all fire together on any tap, which is why 1.0 could open Files when you tapped Photos.
     private var pickButtons: some View {
-        VStack(spacing: 12) {
-            PhotosPicker(selection: $photoItem, matching: .videos, photoLibrary: .shared()) {
-                bigButton(icon: "photo.on.rectangle.angled", title: "Pick Video from Photos", subtitle: "Camera roll, screen recordings, iCloud Photos", color: Theme.accent)
+        HStack(spacing: 12) {
+            Button { sheet = .gallery } label: {
+                pickTile(icon: "photo.on.rectangle.angled", title: "Pick from Gallery", subtitle: "Camera roll, screen recordings, iCloud Photos", color: Theme.accent)
             }
+            .buttonStyle(.borderless)
             Button { sheet = .files } label: {
-                bigButton(icon: "folder.fill", title: "Pick from Files / iCloud", subtitle: "iCloud Drive, On My iPhone, other apps", color: Theme.blue)
+                pickTile(icon: "folder.fill", title: "Pick from Files", subtitle: "iCloud Drive, On My iPhone, downloads", color: Theme.blue)
             }
+            .buttonStyle(.borderless)
         }
+        .disabled(app.isImporting)
     }
 
-    private func bigButton(icon: String, title: String, subtitle: String, color: Color) -> some View {
-        HStack(spacing: 14) {
+    private func pickTile(icon: String, title: String, subtitle: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             Image(systemName: icon).font(.system(size: 26, weight: .bold)).foregroundColor(.black)
                 .frame(width: 54, height: 54).background(RoundedRectangle(cornerRadius: 14).fill(color))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 18, weight: .bold)).foregroundColor(.white)
-                Text(subtitle).font(.system(size: 12, weight: .medium)).foregroundColor(Theme.textDim)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: 14, weight: .bold)).foregroundColor(Theme.textDim)
+            Text(title).font(.system(size: 17, weight: .heavy)).foregroundColor(.white)
+                .lineLimit(2).minimumScaleFactor(0.8)
+            Text(subtitle).font(.system(size: 11, weight: .medium)).foregroundColor(Theme.textDim)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
         }
         .padding(14)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 160, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 18).fill(Theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(color.opacity(0.35), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(color.opacity(0.6), lineWidth: 1.5))
+        .contentShape(RoundedRectangle(cornerRadius: 18))
     }
 
     private var emptyState: some View {
         VStack(spacing: 10) {
             Image(systemName: "film.stack").font(.system(size: 40)).foregroundColor(Theme.textDim)
             Text("No projects yet").font(.system(size: 17, weight: .bold)).foregroundColor(.white)
-            Text("Pick a video above. Your splits are saved automatically, so you can close the app and come back any time.")
+            Text("Tap Pick from Gallery or Pick from Files above. Your splits are saved automatically, so you can close the app and come back any time.")
                 .font(.system(size: 13)).multilineTextAlignment(.center).foregroundColor(Theme.textDim)
         }
         .frame(maxWidth: .infinity)
@@ -201,10 +216,44 @@ struct SettingsView: View {
     @EnvironmentObject var app: AppModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("exactCuts") private var exactCuts = false
+    @AppStorage("viralUseSpeech") private var useSpeech = true
+    @AppStorage("viralUseAI") private var useAI = true
+    @AppStorage("viralSpeechLang") private var speechLang = SpeechLang.enUS.rawValue
+    @State private var groqKey = ""
+    @State private var hasGroq = Keychain.loadGroq() != nil
 
     var body: some View {
         NavigationStack {
             List {
+                Section("Viral AI Analyzer") {
+                    Toggle("Listen to speech (spoken hooks)", isOn: $useSpeech).tint(Theme.accent)
+                    Picker("Speech accent", selection: $speechLang) {
+                        ForEach(SpeechLang.allCases) { l in Text(l.label).tag(l.rawValue) }
+                    }
+                    Toggle("AI reasoning (Apple Intelligence / Groq)", isOn: $useAI).tint(Theme.accent)
+                    HStack { Text("Apple Intelligence"); Spacer(); Text(ViralReasoners.appleStatus).font(.system(size: 12)).foregroundColor(Theme.textDim).multilineTextAlignment(.trailing) }
+                    if hasGroq {
+                        HStack {
+                            Label("Groq key saved in Keychain", systemImage: "key.fill").foregroundColor(Theme.accent)
+                            Spacer()
+                            Button("Remove", role: .destructive) { Keychain.deleteGroq(); hasGroq = false }
+                        }
+                    } else {
+                        SecureField("Optional free Groq key (gsk_...)", text: $groqKey)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Save Groq key") {
+                            if GroqViralReasoner.isPlausibleKey(groqKey), Keychain.saveGroq(groqKey) {
+                                hasGroq = true; groqKey = ""
+                                app.show(.success, "Groq key saved on this iPhone only.")
+                            } else {
+                                app.show(.error, "That doesn't look like a Groq key. It starts with gsk_.")
+                            }
+                        }
+                        .disabled(groqKey.isEmpty)
+                    }
+                    Text("The Smart Viral Scorer always works free and offline. Apple Intelligence (iOS 26+) or your own free Groq key (console.groq.com) only add extra reasoning and captions. Speech uses on-device recognition when your iPhone supports it.")
+                        .font(.system(size: 12)).foregroundColor(Theme.textDim)
+                }
                 Section("Storage") {
                     row("Saved projects", ByteFormat.string(app.totalBytes))
                     row("Temporary cache", ByteFormat.string(app.cacheBytes))
