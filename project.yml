@@ -8,8 +8,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.10"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
@@ -34,6 +34,7 @@ targets:
         INFOPLIST_FILE: PartCut/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: PartCut
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "PartCut looks for (or creates) its PartCut album in Photos and lets you pick videos to split."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "PartCut listens to the words in your splits (on your iPhone when supported) to spot strong viral hooks for the Viral AI Analyzer."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "PartCut saves your finished clips to a PartCut album in Photos."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -44,6 +45,8 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
+        # Apple Intelligence (iOS 26+) is optional: weak-linked so iOS 16-25 launch fine without it.
+        OTHER_LDFLAGS: ["$(inherited)", "-weak_framework", "FoundationModels"]
 
 schemes:
   PartCut:

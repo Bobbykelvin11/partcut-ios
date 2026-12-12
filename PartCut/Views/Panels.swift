@@ -214,6 +214,14 @@ struct ClipsPanel: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            Button {
+                model.tab = .viral
+                model.analyzeViral()
+            } label: {
+                Label(model.viralBusy ? "Analyzing\u{2026}" : (model.project.viral == nil ? "Analyze Viral Picks" : "Re-analyze Viral Picks"), systemImage: "flame.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle(color: ViralTier.blowUp.color))
+            .disabled(model.viralBusy)
             Card {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -268,6 +276,7 @@ struct ClipCard: View {
                         Text(Timecode.spoken(ms: segment.durationMs)).font(.system(size: 12, weight: .bold)).foregroundColor(.white)
                         Text(size.label).font(.system(size: 12, weight: .bold)).foregroundColor(Theme.accent)
                         if let c = segment.crop, !c.isOriginal { badge(c.kind.title) }
+                        if let r = model.viralReport(segment) { ViralBadge(report: r) }
                     }
                 }
                 Spacer(minLength: 0)

@@ -1,9 +1,10 @@
 import AVFoundation
+import Speech
 import SwiftUI
 import UIKit
 
 enum EditorTab: String, CaseIterable, Identifiable {
-    case parts, interval, manual, clips, style
+    case parts, interval, manual, clips, viral, style
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -11,6 +12,7 @@ enum EditorTab: String, CaseIterable, Identifiable {
         case .interval: return "Interval"
         case .manual: return "Manual"
         case .clips: return "Clips"
+        case .viral: return "Viral"
         case .style: return "Style"
         }
     }
@@ -20,6 +22,7 @@ enum EditorTab: String, CaseIterable, Identifiable {
         case .interval: return "timer"
         case .manual: return "scissors"
         case .clips: return "list.bullet.rectangle"
+        case .viral: return "flame.fill"
         case .style: return "crop"
         }
     }
@@ -34,6 +37,14 @@ final class EditorModel: ObservableObject, Identifiable {
     @Published var isPlaying = false
     @Published var filmstrip: [UIImage] = []
     @Published var tab: EditorTab = .parts
+
+    // Viral AI Analyzer
+    @Published var viralBusy = false
+    @Published var viralProgress: Double = 0
+    @Published var viralStatus = ""
+    @Published var viralSort: ViralSortMode = .order
+    @Published var viralPicksOnly = false
+    private var viralTask: Task<Void, Never>?
 
     let player: AVPlayer
     let exporter = ExportRunner()
@@ -80,6 +91,7 @@ final class EditorModel: ObservableObject, Identifiable {
     func teardown() {
         saveTask?.cancel()
         filmTask?.cancel()
+        viralTask?.cancel()
         saveNow()
         if let t = timeObserver { player.removeTimeObserver(t); timeObserver = nil }
         if let e = endObserver { NotificationCenter.default.removeObserver(e); endObserver = nil }
@@ -304,10 +316,21 @@ final class EditorModel: ObservableObject, Identifiable {
 
     // MARK: export
     func startExport(all: Bool, destination: ExportRunner.Destination) {
-        guard let app = app else { return }
         let segs: [Segment] = all ? project.enabledSegments : (selected.map { [$0] } ?? [])
+        startExport(segments: segs, destination: destination,
+                    emptyMessage: all ? "Turn on at least one clip to export." : "Select a clip first.")
+    }
+
+    /// "Export Top Viral Picks": only the highest-scoring splits.
+    func startExportTopPicks(destination: ExportRunner.Destination) {
+        startExport(segments: topViralExport, destination: destination,
+                    emptyMessage: "Tap Analyze Viral Picks first (in the Viral tab).")
+    }
+
+    private func startExport(segments segs: [Segment], destination: ExportRunner.Destination, emptyMessage: String) {
+        guard let app = app else { return }
         guard !segs.isEmpty else {
-            app.show(.error, all ? "Turn on at least one clip to export." : "Select a clip first.")
+            app.show(.error, emptyMessage)
             return
         }
         for s in segs where !SegmentRules.issues(for: s, durationMs: duration).isEmpty {
@@ -317,5 +340,104 @@ final class EditorModel: ObservableObject, Identifiable {
         pause()
         saveNow()
         exporter.start(project: project, store: store, segments: segs, destination: destination, exactCuts: exactCuts, app: app)
+    }
+
+    // MARK: viral AI analyzer
+    func viralReport(_ s: Segment) -> ViralReport? { project.viral?.report(for: s) }
+
+    /// Splits shown in the Viral tab: optionally only Top Picks, sorted by video order or by viral score.
+    var viralSegments: [Segment] {
+        let base = viralPicksOnly ? ViralSorting.topPicks(project.segments, analysis: project.viral) : project.segments
+        return ViralSorting.sorted(base, analysis: project.viral, mode: viralSort)
+    }
+
+    var topViralExport: [Segment] { ViralSorting.exportPicks(project.segments, analysis: project.viral) }
+
+    var viralIsStale: Bool { project.viral.map { $0.isStale(for: project.segments) } ?? false }
+
+    /// Output aspect (width / height) of a split after its crop.
+    func outputAspect(_ s: Segment) -> Double {
+        let r = CropMath.pixelRect(sourceWidth: project.width, sourceHeight: project.height, crop: effectiveCrop(s))
+        return Double(max(r.width, 1)) / Double(max(r.height, 1))
+    }
+
+    func cancelViral() {
+        viralTask?.cancel()
+        viralTask = nil
+        viralBusy = false
+        viralStatus = ""
+    }
+
+    func analyzeViral() {
+        guard !viralBusy else { return }
+        let segs = project.segments.filter { SegmentRules.issues(for: $0, durationMs: duration).isEmpty }
+        guard !segs.isEmpty else { app?.show(.error, "Create some splits first (Parts, Interval or Manual)."); return }
+        pause()
+        viralBusy = true
+        viralProgress = 0
+        viralStatus = "Getting ready\u{2026}"
+        let url = store.sourceURL(for: project)
+        let hasAudio = project.hasAudio
+        let defaults = UserDefaults.standard
+        let lang = defaults.string(forKey: "viralSpeechLang") ?? SpeechLang.enUS.rawValue
+        let useSpeech = defaults.object(forKey: "viralUseSpeech") as? Bool ?? true
+        let useAI = defaults.object(forKey: "viralUseAI") as? Bool ?? true
+        let aspects = Dictionary(uniqueKeysWithValues: segs.map { ($0.id, outputAspect($0)) })
+        viralTask = Task { @MainActor in
+            var notes: [String] = []
+            var recognizer: SFSpeechRecognizer?
+            if !useSpeech {
+                notes.append("Speech listening is off (Settings).")
+            } else if !hasAudio {
+                notes.append("This video has no sound, so speech was skipped.")
+            } else if await ViralExtractor.requestSpeechPermission() {
+                recognizer = ViralExtractor.recognizer(for: lang)
+                if let r = recognizer {
+                    let used = r.locale.identifier.replacingOccurrences(of: "_", with: "-")
+                    if used != lang { notes.append("\(lang) speech isn't available on this iPhone, used \(used).") }
+                } else {
+                    notes.append("Speech skipped: speech recognition isn't available right now (offline?).")
+                }
+            } else {
+                notes.append("Speech skipped: allow Speech Recognition for PartCut in iPhone Settings to score spoken hooks.")
+            }
+            var inputs: [ViralClipInput] = []
+            let aiShare = useAI ? 0.85 : 1.0
+            for (i, s) in segs.enumerated() {
+                if Task.isCancelled { return }
+                self.viralStatus = "Analyzing \(s.name) (\(i + 1) of \(segs.count))\u{2026}"
+                let sig = await ViralExtractor.signals(url: url, startMs: s.startMs, endMs: s.endMs,
+                                                       aspect: aspects[s.id] ?? 1, recognizer: recognizer)
+                inputs.append(ViralClipInput(segmentID: s.id, name: s.name, startMs: s.startMs, endMs: s.endMs, signals: sig))
+                self.viralProgress = Double(i + 1) / Double(segs.count) * aiShare
+            }
+            if Task.isCancelled { return }
+            var analysis = ViralAnalyzer.analyze(inputs, language: lang, notes: notes)
+            if useAI {
+                for reasoner in ViralReasoners.cascade() {
+                    if Task.isCancelled { return }
+                    self.viralStatus = "Asking \(reasoner.engine.title)\u{2026}"
+                    do {
+                        analysis = try await ViralAI.refine(analysis, signals: inputs.map { $0.signals }, with: reasoner,
+                                                            batch: reasoner.engine == .appleIntelligence ? 4 : 8)
+                        break
+                    } catch {
+                        analysis.notes.append("\(reasoner.engine.title) skipped: \(error.localizedDescription)")
+                    }
+                }
+            }
+            if Task.isCancelled { return }
+            self.project.viral = analysis
+            self.viralProgress = 1
+            self.viralBusy = false
+            self.viralStatus = ""
+            self.viralSort = .score
+            self.saveNow()
+            let picks = analysis.topPicks.count
+            let best = analysis.reports.map { $0.score }.max() ?? 0
+            self.app?.show(.success, picks > 0
+                ? "\u{1F525} \(picks) Top Pick\(picks == 1 ? "" : "s") likely to blow up!"
+                : "Viral analysis done. Best split scored \(best)/100.")
+        }
     }
 }

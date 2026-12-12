@@ -56,6 +56,15 @@ struct ExportSheet: View {
                         .font(.system(size: 12)).foregroundColor(Theme.textDim)
                 }
             }
+            if model.project.viral != nil, !model.topViralExport.isEmpty {
+                Button { model.startExportTopPicks(destination: destination) } label: {
+                    Label("Export Top Viral Picks (\(model.topViralExport.count))", systemImage: "flame.fill")
+                }
+                .buttonStyle(PrimaryButtonStyle(color: ViralTier.blowUp.color))
+                Text(model.topViralExport.map { s in "\(s.name) \u{00B7} \(model.viralReport(s)?.score ?? 0)" }.joined(separator: "   "))
+                    .font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Button("Export All (\(enabled.count))") { model.startExport(all: true, destination: destination) }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(enabled.isEmpty).opacity(enabled.isEmpty ? 0.4 : 1)
