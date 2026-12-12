@@ -74,6 +74,10 @@ jobs:
           $PB -c "Print :MinimumOSVersion" "$APP/Info.plist" | grep -qx 16.0
           $PB -c "Print :NSPhotoLibraryUsageDescription" "$APP/Info.plist"
           $PB -c "Print :NSPhotoLibraryAddUsageDescription" "$APP/Info.plist"
+          $PB -c "Print :NSSpeechRecognitionUsageDescription" "$APP/Info.plist"
+          $PB -c "Print :CFBundleShortVersionString" "$APP/Info.plist" | grep -qx 1.1.0
+          $PB -c "Print :CFBundleVersion" "$APP/Info.plist" | grep -qx 2
+          echo "FoundationModels link:"; otool -L "$APP/PartCut" | grep -i foundationmodels || echo "(not linked)"
           $PB -c "Print :UISupportsDocumentBrowser" "$APP/Info.plist" | grep -qx false
           $PB -c "Print :LSSupportsOpeningDocumentsInPlace" "$APP/Info.plist" | grep -qx true
           test -f "$APP/PartCut"
