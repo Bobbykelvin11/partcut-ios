@@ -1,4 +1,5 @@
 import AVFoundation
+import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -26,18 +27,60 @@ enum Staging {
     }
 }
 
-/// A video copied out of the Photos library into the app sandbox.
-struct PickedMovie: Transferable {
-    let url: URL
+/// Loads a video picked in the Gallery (PHPickerViewController) and copies it into the app sandbox
+/// inside the loader's callback, before iOS deletes its temporary file.
+enum GalleryImport {
+    static let preferredTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .video, .audiovisualContent]
 
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(contentType: .movie) { movie in
-            SentTransferredFile(movie.url)
-        } importing: { received in
-            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
-            let dest = Staging.importDir.appendingPathComponent(UUID().uuidString + "." + ext)
-            try FileManager.default.copyItem(at: received.file, to: dest)
-            return PickedMovie(url: dest)
+    /// Type identifiers to try, best first: standard movie types, then any other video type the item has, then whatever it has.
+    static func typeIdentifiers(for provider: NSItemProvider) -> [String] {
+        var ids = preferredTypes.map { $0.identifier }.filter { provider.hasItemConformingToTypeIdentifier($0) }
+        for id in provider.registeredTypeIdentifiers where !ids.contains(id) {
+            if UTType(id)?.conforms(to: .audiovisualContent) == true { ids.append(id) }
+        }
+        if ids.isEmpty, let first = provider.registeredTypeIdentifiers.first { ids.append(first) }
+        return ids
+    }
+
+    static func load(_ result: PHPickerResult, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let provider = result.itemProvider
+        let ids = typeIdentifiers(for: provider)
+        guard !ids.isEmpty else { throw AppError("That item isn't a video PartCut can open.") }
+        var lastError: Error?
+        for id in ids {
+            do { return try await loadOnce(provider, typeIdentifier: id, progress: progress) }
+            catch { lastError = error }
+        }
+        throw lastError ?? AppError("The Gallery didn't hand over that video.")
+    }
+
+    private static func loadOnce(_ provider: NSItemProvider, typeIdentifier id: String, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
+            let p = provider.loadFileRepresentation(forTypeIdentifier: id) { url, error in
+                guard let url = url else {
+                    cont.resume(throwing: error ?? AppError("The Gallery didn't hand over the video file."))
+                    return
+                }
+                // Copy NOW: iOS deletes this temporary file as soon as this callback returns.
+                var ext = url.pathExtension
+                if ext.isEmpty { ext = UTType(id)?.preferredFilenameExtension ?? "mov" }
+                let dest = Staging.importDir.appendingPathComponent(UUID().uuidString + "." + ext.lowercased())
+                do {
+                    try FileManager.default.copyItem(at: url, to: dest)
+                    cont.resume(returning: dest)
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+            // iCloud downloads can take a while: report how far along it is.
+            Task.detached {
+                var ticks = 0
+                while !p.isFinished && !p.isCancelled && ticks < 4000 {
+                    ticks += 1
+                    progress(p.fractionCompleted)
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+            }
         }
     }
 }

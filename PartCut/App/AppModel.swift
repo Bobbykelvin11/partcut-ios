@@ -94,26 +94,32 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: import
-    func importPhotoItem(_ item: PhotosPickerItem) async {
+    /// Gallery (Photos) import through PHPickerViewController.
+    func importFromGallery(_ results: [PHPickerResult]) async {
+        guard let result = results.first else { return }
         isImporting = true
-        importStatus = "Loading video from Photos\u{2026}"
+        importStatus = "Importing from Gallery\u{2026}"
         defer { isImporting = false }
         do {
-            guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
-                show(.error, "Photos didn't give PartCut that video. If it is stored in iCloud, check your connection and try again.")
-                return
+            let url = try await GalleryImport.load(result) { fraction in
+                Task { @MainActor in
+                    if fraction > 0.01 && fraction < 0.999 && self.isImporting {
+                        self.importStatus = "Importing from Gallery\u{2026} \(Int(fraction * 100))%"
+                    }
+                }
             }
             let f = DateFormatter()
             f.dateFormat = "MMM d, h:mm a"
-            await importVideo(at: movie.url, name: "Video " + f.string(from: Date()))
+            let suggested = result.itemProvider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            await importVideo(at: url, name: suggested.isEmpty ? "Video " + f.string(from: Date()) : suggested)
         } catch {
-            show(.error, "Couldn't load that video from Photos: \(error.localizedDescription)")
+            show(.error, "Couldn't import that video from the Gallery: \(error.localizedDescription). If it's stored in iCloud, check your connection and try again, or use Pick from Files.")
         }
     }
 
     func importFile(_ url: URL) async {
         isImporting = true
-        importStatus = "Opening video\u{2026}"
+        importStatus = "Importing from Files\u{2026}"
         defer { isImporting = false }
         await importVideo(at: url, name: url.deletingPathExtension().lastPathComponent)
     }
